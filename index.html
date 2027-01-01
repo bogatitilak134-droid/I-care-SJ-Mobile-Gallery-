@@ -68,8 +68,12 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .gold{background:linear-gradient(110deg,#9c7f3f,var(--gold) 35%,#f7e7bd 50%,var(--gold) 65%,#a98c4a);color:var(--bg);border:0}
 .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px}
 .hero{padding-block:36px 24px;background:radial-gradient(circle at 90% 75%,rgba(50,139,255,.22),transparent 55%),radial-gradient(circle at 0 100%,rgba(112,71,235,.22),transparent 50%)}
-#stage{height:min(58svh,480px);margin-top:10px;touch-action:pan-y;position:relative}
-#stage canvas{display:block}
+#stage{height:min(58svh,480px);margin-top:10px;touch-action:none;position:relative;overflow:hidden;border-radius:24px;background:radial-gradient(ellipse at 52% 48%,rgba(35,55,91,.42),rgba(8,9,13,0) 68%);cursor:grab;user-select:none;-webkit-user-select:none}
+#stage:active{cursor:grabbing}
+#stage::before,#stage::after{position:absolute;left:0;width:100%;z-index:3;text-align:center;pointer-events:none;font:700 10px/1.4 var(--body);letter-spacing:.2em}
+#stage::before{content:"INTERACTIVE 3D EXPERIENCE";top:14px;color:var(--gold)}
+#stage::after{content:"DRAG TO ROTATE  •  PINCH OR SCROLL TO ZOOM";bottom:14px;color:rgba(255,255,255,.78)}
+#stage canvas{display:block;width:100%;height:100%}
 .fallback{position:absolute;inset:20px 0;margin:auto;width:180px;border-radius:34px;border:4px solid var(--gold);background:linear-gradient(150deg,#1b2740,var(--bg) 60%,#06314a);display:grid;place-items:center;text-align:center;font:700 1.5rem var(--display);box-shadow:0 30px 60px -20px var(--blue);transform:rotate(-8deg)}
 .grid{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
 .two{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -465,10 +469,49 @@ if ("IntersectionObserver" in window) {
   }
   addEventListener("resize", resize); resize();
 
-  let drag = 0, lastX = null, visible = true, time = 0, prev = performance.now();
-  stage.onpointerdown = (e) => lastX = e.clientX;
-  stage.onpointermove = (e) => { if (lastX !== null) { drag += (e.clientX - lastX) * .012; lastX = e.clientX; } };
-  stage.onpointerup = stage.onpointercancel = stage.onpointerleave = () => lastX = null;
+  // Drag with one finger/mouse to rotate in every direction.
+  // Pinch with two fingers or use the mouse wheel to zoom.
+  let dragX = 0, dragY = 0, visible = true, time = 0, prev = performance.now();
+  let zoom = 10, pinchStart = 0, zoomStart = zoom;
+  const pointers = new Map();
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const pointerDistance = () => {
+    const pts = [...pointers.values()];
+    if (pts.length < 2) return 0;
+    return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  };
+  stage.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    stage.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) { pinchStart = pointerDistance(); zoomStart = zoom; }
+  });
+  stage.addEventListener("pointermove", (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    e.preventDefault();
+    const previous = pointers.get(e.pointerId);
+    const dx = e.clientX - previous.x, dy = e.clientY - previous.y;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size >= 2) {
+      const distance = pointerDistance();
+      if (pinchStart > 0) zoom = clamp(zoomStart - (distance - pinchStart) * .025, 6.5, 15);
+    } else {
+      dragX += dx * .012;
+      dragY = clamp(dragY + dy * .012, -1.15, 1.15);
+    }
+  });
+  const endPointer = (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinchStart = 0;
+  };
+  stage.addEventListener("pointerup", endPointer);
+  stage.addEventListener("pointercancel", endPointer);
+  stage.addEventListener("lostpointercapture", endPointer);
+  stage.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    zoom = clamp(zoom + e.deltaY * .008, 6.5, 15);
+  }, { passive: false });
+
   if ("IntersectionObserver" in window) new IntersectionObserver(([x]) => visible = x.isIntersecting).observe(stage);
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   (function frame(now) {
@@ -476,7 +519,8 @@ if ("IntersectionObserver" in window) {
     const dt = Math.min(((now || prev) - prev) / 1000, .05); prev = now || prev;
     if (!visible) return;
     if (!still) time += dt;
-    main.rotation.set(0, -.35 + time*.5 + drag + scrollY/innerHeight*1.5, -.08);
+    camera.position.z += (zoom - camera.position.z) * .12;
+    world.rotation.set(dragY + Math.sin(time * .35) * .035, -.35 + time*.32 + dragX + scrollY/innerHeight*1.5, -.08);
     bits.forEach((b, i) => { b.position.y = b.userData.y + Math.sin(time + i*2)*.15; b.rotation.set(time*.5 + i, time*.4, 0); });
     renderer.render(scene, camera);
   })();
